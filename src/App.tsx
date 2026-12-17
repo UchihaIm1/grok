@@ -131,7 +131,7 @@ export function App() {
         </button>
       ) : null}
       <div className="hud">
-        <p className="hint-keys">WASD — шаг, Shift — бег, E — дверь, свет, телевизор и гардероб, V — вид. Лестница прижата к кирпичной стене и спускается вдоль стены холла.</p>
+        <p className="hint-keys">WASD — шаг, Shift — бег, E — дверь, свет, телевизор, гардероб и книги, R — открыть книгу, V — вид.</p>
         <p className="hint-touch">Слева шаг, по экрану — взгляд</p>
       </div>
       <div

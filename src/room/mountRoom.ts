@@ -25,6 +25,8 @@ import {
 } from './floors';
 import { assetUrl } from '../assetUrl';
 import { loadKitchen, slideKitchen, type Kitchen } from './kitchen';
+import { loadHall, type Hall, type HallCase, type ReadingSeat } from './library';
+import { mountLibraryUi } from './reader';
 import { buildStairs } from './stairs';
 
 function holedSheet(
@@ -188,6 +190,13 @@ export function mountRoom(canvas: HTMLCanvasElement, hooks: RoomCallbacks): Room
   let screenHost: HTMLDivElement | null = null;
   let overlay: HTMLDivElement | null = null;
   let wardrobeOpen = false;
+  let heldId: string | null = null;
+  let hall: Hall | null = null;
+  let handOf: (() => THREE.Object3D | null) | null = null;
+  const libraryUi = mountLibraryUi(canvas.parentElement ?? document.body);
+  type SeatSpot = { yaw: number; feetX: number; feetZ: number; standX: number; standZ: number; floor: number };
+  let livingSpot: SeatSpot | null = null;
+  let activeSpot: SeatSpot | null = null;
   let wardrobeBox: THREE.Box3 | null = null;
   let wardrobePanel: HTMLDivElement | null = null;
   let equipOutfit: ((id: OutfitId) => Promise<OutfitId | void>) | null = null;
@@ -222,17 +231,45 @@ export function mountRoom(canvas: HTMLCanvasElement, hooks: RoomCallbacks): Room
   observer.observe(canvas.parentElement ?? canvas);
   resize();
 
-  function onKeyDown(event: KeyboardEvent) {
-    const typing = event.target instanceof HTMLElement && event.target.closest('input, textarea');
-    if (!typing && ['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(event.code)) event.preventDefault();
-    if (event.code === 'KeyV' && !event.repeat && !typing) thirdPerson = !thirdPerson;
-    if (event.code === 'KeyE' && !event.repeat && !typing) use();
-    if (event.code === 'Escape' && !event.repeat && wardrobeOpen) {
+  function modalOpen() {
+    return libraryUi.readerOpen() || libraryUi.shelfOpen() || wardrobeOpen;
+  }
+  function closeModal() {
+    if (libraryUi.readerOpen()) {
+      libraryUi.closeReader();
+      showHeld();
+      return true;
+    }
+    if (libraryUi.shelfOpen()) {
+      libraryUi.closeShelf();
+      return true;
+    }
+    if (wardrobeOpen) {
       closeWardrobe();
+      return true;
+    }
+    return false;
+  }
+  function isEscape(event: KeyboardEvent) {
+    return event.code === 'Escape' || event.key === 'Escape';
+  }
+  function onKeyDown(event: KeyboardEvent) {
+    const typing = event.target instanceof HTMLElement && event.target.closest('input, textarea, select');
+    const reading = libraryUi.readerOpen();
+    if (!typing && ['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(event.code)) event.preventDefault();
+    if (reading && !event.repeat && (event.code === 'ArrowLeft' || event.code === 'ArrowRight')) {
+      libraryUi.turn(event.code === 'ArrowRight' ? 1 : -1);
       return;
     }
-    if ((event.code === 'KeyQ' || event.code === 'Escape') && !event.repeat && !typing) stand();
-    if (!typing) keys.add(event.code);
+    if (event.code === 'KeyR' && !event.repeat && !typing && heldId && !modalOpen()) {
+      openReader();
+      return;
+    }
+    if (event.code === 'KeyV' && !event.repeat && !typing && !reading) thirdPerson = !thirdPerson;
+    if (event.code === 'KeyE' && !event.repeat && !typing) use();
+    if (isEscape(event) && !event.repeat && closeModal()) return;
+    if ((event.code === 'KeyQ' || isEscape(event)) && !event.repeat && !typing) stand();
+    if (!typing && !reading && !libraryUi.shelfOpen()) keys.add(event.code);
   }
   function onKeyUp(event: KeyboardEvent) {
     keys.delete(event.code);
@@ -242,16 +279,13 @@ export function mountRoom(canvas: HTMLCanvasElement, hooks: RoomCallbacks): Room
   }
   window.addEventListener('keydown', onKeyDown);
   window.addEventListener('keyup', onKeyUp);
-  window.addEventListener(
-    'keydown',
-    (event) => {
-      if (event.code === 'Escape' && wardrobeOpen) {
-        event.preventDefault();
-        closeWardrobe();
-      }
-    },
-    true,
-  );
+  function onKeyDownCapture(event: KeyboardEvent) {
+    if (!isEscape(event) || event.repeat || !modalOpen()) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    closeModal();
+  }
+  window.addEventListener('keydown', onKeyDownCapture, true);
   window.addEventListener('blur', onBlur);
 
   window.__controlsTest = {
@@ -301,6 +335,46 @@ export function mountRoom(canvas: HTMLCanvasElement, hooks: RoomCallbacks): Room
         : null,
     outfit: () => currentOutfit,
     equip: (id: OutfitId) => selectOutfit(id),
+    hold: () => heldId,
+    takeBook: (id: string) => takeBook(id),
+    returnBook: () => returnBook(),
+    openBook: () => openReader(),
+    closeBook: () => {
+      libraryUi.closeReader();
+      showHeld();
+    },
+    read: () => libraryUi.readState(),
+    turnPage: (dir: number) => libraryUi.turn(dir),
+    bookAt: () => {
+      if (!hall) return null;
+      const point = new THREE.Vector3();
+      hall.held.updateWorldMatrix(true, false);
+      hall.held.getWorldPosition(point);
+      const hand = hall.held.parent;
+      const worldScale = new THREE.Vector3();
+      hall.held.getWorldScale(worldScale);
+      const basis = new THREE.Matrix4();
+      const axis = new THREE.Vector3();
+      const axes: Record<string, number[]> = {};
+      if (hand) {
+        hand.updateWorldMatrix(true, false);
+        basis.extractRotation(hand.matrixWorld);
+        for (const column of [0, 1, 2] as const) {
+          axis.setFromMatrixColumn(basis, column);
+          axes['xyz'[column]] = [Number(axis.x.toFixed(2)), Number(axis.y.toFixed(2)), Number(axis.z.toFixed(2))];
+        }
+      }
+      return {
+        parent: hand?.name ?? '',
+        x: Number(point.x.toFixed(2)),
+        y: Number(point.y.toFixed(2)),
+        z: Number(point.z.toFixed(2)),
+        visible: hall.held.visible,
+        scale: worldScale.toArray().map((value) => Number(value.toFixed(3))),
+        local: hall.held.position.toArray().map((value) => Number(value.toFixed(3))),
+        axes,
+      };
+    },
   };
   buildWardrobe();
 
@@ -503,6 +577,144 @@ export function mountRoom(canvas: HTMLCanvasElement, hooks: RoomCallbacks): Room
     wardrobePanel?.classList.remove('is-on');
   }
 
+  const heldForward = new THREE.Vector3();
+  const heldLateral = new THREE.Vector3();
+  const heldTarget = new THREE.Vector3();
+  const heldUp = new THREE.Vector3(0, 1, 0);
+  const heldSide = new THREE.Vector3();
+  const heldQuat = new THREE.Quaternion();
+  const heldDesired = new THREE.Matrix4();
+  const heldLocal = new THREE.Matrix4();
+  const heldSize = new THREE.Vector3(1, 1, 1);
+
+  function stickHeld() {
+    if (!hall?.held.visible) return;
+    const book = hall.held;
+    const hand = book.parent;
+    if (!hand || hand === player) return;
+    hand.updateWorldMatrix(true, false);
+    hand.getWorldPosition(heldTarget);
+    heldForward.set(Math.sin(bodyYaw), 0, Math.cos(bodyYaw));
+    heldLateral.set(heldTarget.x - pos.x, 0, heldTarget.z - pos.z);
+    const along = heldLateral.dot(heldForward);
+    heldLateral.addScaledVector(heldForward, -along);
+    if (heldLateral.lengthSq() < 0.0008) heldLateral.set(Math.cos(bodyYaw), 0, -Math.sin(bodyYaw));
+    const reach = heldLateral.length();
+    heldLateral.multiplyScalar(1 / reach);
+    const gap = currentOutfit === 'tony' ? 0.045 : 0.11;
+    heldTarget.set(pos.x, heldTarget.y + 0.22, pos.z);
+    heldTarget.addScaledVector(heldLateral, Math.max(reach, 0.14) + gap);
+    heldTarget.addScaledVector(heldForward, 0.03);
+    heldSide.crossVectors(heldUp, heldLateral).normalize();
+    heldQuat.setFromRotationMatrix(heldDesired.makeBasis(heldLateral, heldUp, heldSide));
+    heldDesired.compose(heldTarget, heldQuat, heldSize);
+    heldLocal.copy(hand.matrixWorld).invert().multiply(heldDesired);
+    book.matrixAutoUpdate = false;
+    book.matrix.copy(heldLocal);
+    book.matrixWorldNeedsUpdate = true;
+  }
+
+  function parkBook() {
+    if (!hall) return;
+    const book = hall.held;
+    const hand = handOf?.();
+    book.frustumCulled = false;
+    book.traverse((child) => {
+      child.frustumCulled = false;
+    });
+    if (hand) {
+      hand.add(book);
+      stickHeld();
+      return;
+    }
+    if (!player) return;
+    book.matrixAutoUpdate = true;
+    player.add(book);
+    book.position.set(0.2, 0.96, 0.16);
+    book.rotation.set(-0.35, 0.3, 1.05);
+    book.scale.setScalar(1);
+  }
+
+  function showHeld() {
+    const book = heldId && hall ? hall.book(heldId) : null;
+    hall?.setHeld(heldId);
+    libraryUi.setHeld(book ? book.title : null, openReader, returnBook);
+    parkBook();
+  }
+
+  function takeBook(id: string) {
+    if (!hall?.book(id)) return;
+    if (heldId === id) {
+      returnBook();
+      libraryUi.closeShelf();
+      return;
+    }
+    heldId = id;
+    showHeld();
+    libraryUi.closeShelf();
+  }
+
+  function returnBook() {
+    heldId = null;
+    showHeld();
+  }
+
+  function openReader() {
+    if (!hall || !heldId) return;
+    const book = hall.book(heldId);
+    if (!book) return;
+    libraryUi.openReader(book);
+  }
+
+  function openShelf(item: HallCase) {
+    libraryUi.openShelf(
+      item.label,
+      item.books.map((book) => ({
+        id: book.id,
+        title: book.title,
+        author: book.author,
+        year: book.year,
+        held: book.id === heldId,
+      })),
+      takeBook,
+    );
+  }
+
+  function nearCase() {
+    if (!hall || foot > 0.45 || mode !== 'walk' || sit > 0.2) return null;
+    let best: HallCase | null = null;
+    let score = 1.2;
+    for (const item of hall.cases) {
+      const dx = Math.abs(pos.x - item.x);
+      const dz = pos.z - item.frontZ;
+      if (dx > item.halfW + 0.25 || dz < -0.05 || dz > 1.2) continue;
+      const dist = Math.hypot(pos.x - item.x, dz);
+      if (dist < score) {
+        score = dist;
+        best = item;
+      }
+    }
+    return best;
+  }
+
+  function nearReading() {
+    if (!hall || foot > 0.45 || mode !== 'walk' || sit > 0.2) return null;
+    let best: ReadingSeat | null = null;
+    let score = 1.15;
+    for (const spot of hall.seats) {
+      const near = Math.min(
+        Math.hypot(pos.x - spot.x, pos.z - spot.z),
+        Math.hypot(pos.x - spot.feetX, pos.z - spot.feetZ),
+        Math.hypot(pos.x - spot.standX, pos.z - spot.standZ),
+      );
+      if (near < score) {
+        score = near;
+        best = spot;
+      }
+    }
+    return best;
+  }
+
   async function selectOutfit(id: OutfitId) {
     if (!equipOutfit) {
       setWardrobeStatus('Гардероб ещё открывается.');
@@ -584,13 +796,20 @@ export function mountRoom(canvas: HTMLCanvasElement, hooks: RoomCallbacks): Room
   }
 
   function captionFor(closeToDoor: boolean) {
-    if (mode === 'watch' || wardrobeOpen) return null;
+    if (mode === 'watch' || wardrobeOpen || libraryUi.readerOpen() || libraryUi.shelfOpen()) return null;
     if (mode === 'walk' && holdingRemote && nearTable()) return 'E — положить пульт на стол';
     if (mode === 'sit' || sit > 0.45) {
+      if (activeSpot && activeSpot.floor < 1) return heldId ? 'R — открыть книгу · Q — встать' : 'Q — встать';
       const view = thirdPerson ? 'V — к экрану' : 'V — со стороны';
       if (!holdingRemote) return `E — взять пульт · ${view}`;
       return tvOn ? `E — к экрану · Q — встать · ${view}` : `E — включить телевизор · ${view}`;
     }
+    const shelf = nearCase();
+    const reading = nearReading();
+    if (reading && (!shelf || Math.hypot(pos.x - reading.x, pos.z - reading.z) < Math.hypot(pos.x - shelf.x, pos.z - shelf.frontZ))) {
+      return 'E — Сесть почитать';
+    }
+    if (shelf) return `E — Шкаф «${shelf.label}»`;
     if (nearWardrobe()) return 'E — гардероб, костюмы Железного человека';
     if (nearSofa()) return 'E — сесть на диван';
     if (nearLivingSwitch() || label === 'Выключатель') return livingLit ? 'E — выключить свет' : 'E — включить свет';
@@ -768,12 +987,16 @@ export function mountRoom(canvas: HTMLCanvasElement, hooks: RoomCallbacks): Room
   }
 
   function use() {
-    if (!active || mode === 'watch' || wardrobeOpen) return;
+    if (!active || mode === 'watch' || wardrobeOpen || libraryUi.readerOpen() || libraryUi.shelfOpen()) return;
     if (mode === 'walk' && holdingRemote && nearTable()) {
       dropRemote();
       return;
     }
     if (mode === 'sit' || sit > 0.6) {
+      if (activeSpot && activeSpot.floor < 1) {
+        if (heldId) openReader();
+        return;
+      }
       if (!holdingRemote) {
         takeRemote();
         return;
@@ -782,8 +1005,29 @@ export function mountRoom(canvas: HTMLCanvasElement, hooks: RoomCallbacks): Room
       mode = 'watch';
       return;
     }
+    const shelf = nearCase();
+    const reading = nearReading();
+    if (reading && (!shelf || Math.hypot(pos.x - reading.x, pos.z - reading.z) < Math.hypot(pos.x - shelf.x, pos.z - shelf.frontZ))) {
+      activeSpot = {
+        yaw: reading.yaw,
+        feetX: reading.feetX,
+        feetZ: reading.feetZ,
+        standX: reading.standX,
+        standZ: reading.standZ,
+        floor: 0,
+      };
+      mode = 'sit';
+      return;
+    }
+    if (shelf) {
+      openShelf(shelf);
+      return;
+    }
     if (nearWardrobe()) openWardrobe();
-    else if (nearSofa()) mode = 'sit';
+    else if (nearSofa()) {
+      if (livingSpot) activeSpot = livingSpot;
+      mode = 'sit';
+    }
     else if (nearLivingSwitch() || label === 'Выключатель') setLivingLight(!livingLit);
     else if (nearBedroomSwitch() || label === 'Выключатель спальни') setBedroomLight(!bedroomLit);
   }
@@ -793,25 +1037,25 @@ export function mountRoom(canvas: HTMLCanvasElement, hooks: RoomCallbacks): Room
   }
 
   function updateSit(dt: number) {
-    if (!seat || !standAt || !feetAt) return;
+    if (!activeSpot) return;
     const seated = mode !== 'walk';
     sit += ((seated ? 1 : 0) - sit) * (1 - Math.exp(-4.2 * dt));
     if (seated) {
-      pos.x += (feetAt.x - pos.x) * (1 - Math.exp(-3.4 * dt));
-      pos.z += (feetAt.z - pos.z) * (1 - Math.exp(-3.4 * dt));
-      bodyYaw += Math.atan2(Math.sin(seat.yaw - bodyYaw), Math.cos(seat.yaw - bodyYaw)) * (1 - Math.exp(-5 * dt));
-      if (!thirdPerson) {
-        const viewYaw = Math.atan2(Math.sin(seat.yaw + Math.PI), Math.cos(seat.yaw + Math.PI));
+      pos.x += (activeSpot.feetX - pos.x) * (1 - Math.exp(-3.4 * dt));
+      pos.z += (activeSpot.feetZ - pos.z) * (1 - Math.exp(-3.4 * dt));
+      bodyYaw += Math.atan2(Math.sin(activeSpot.yaw - bodyYaw), Math.cos(activeSpot.yaw - bodyYaw)) * (1 - Math.exp(-5 * dt));
+      if (!thirdPerson && activeSpot.floor > 1) {
+        const viewYaw = Math.atan2(Math.sin(activeSpot.yaw + Math.PI), Math.cos(activeSpot.yaw + Math.PI));
         yaw += (viewYaw - yaw) * (1 - Math.exp(-3.2 * dt));
         yawTarget = yaw;
         pitch += (0 - pitch) * (1 - Math.exp(-3 * dt));
         pitchTarget = pitch;
       }
-      foot = UPPER;
+      foot = activeSpot.floor;
     } else if (sit > 0.03) {
-      pos.x += (standAt.x - pos.x) * (1 - Math.exp(-3.6 * dt));
-      pos.z += (standAt.z - pos.z) * (1 - Math.exp(-3.6 * dt));
-      foot = UPPER;
+      pos.x += (activeSpot.standX - pos.x) * (1 - Math.exp(-3.6 * dt));
+      pos.z += (activeSpot.standZ - pos.z) * (1 - Math.exp(-3.6 * dt));
+      foot = activeSpot.floor;
     }
   }
 
@@ -940,6 +1184,18 @@ export function mountRoom(canvas: HTMLCanvasElement, hooks: RoomCallbacks): Room
       minFoot: UPPER - 0.8,
     });
     void _above;
+  }
+
+  function addGroundBounds(object: THREE.Object3D, pad = 0.05) {
+    object.updateMatrixWorld(true);
+    const bounds = new THREE.Box3().setFromObject(object);
+    boxes.push({
+      minX: bounds.min.x - pad,
+      maxX: bounds.max.x + pad,
+      minZ: bounds.min.z - pad,
+      maxZ: bounds.max.z + pad,
+      maxFoot: 1.35,
+    });
   }
 
   function colorize(texture: THREE.Texture, anisotropy: number, repeatX = 1, repeatY = 1) {
@@ -1218,7 +1474,8 @@ export function mountRoom(canvas: HTMLCanvasElement, hooks: RoomCallbacks): Room
       lookY = 0;
       let forward = 0;
       let strafe = 0;
-      if (mode === 'walk' && sit < 0.08 && !wardrobeOpen) {
+      const movementLocked = wardrobeOpen || libraryUi.readerOpen() || libraryUi.shelfOpen();
+      if (mode === 'walk' && sit < 0.08 && !movementLocked) {
         if (keys.has('KeyW') || keys.has('ArrowUp')) forward += 1;
         if (keys.has('KeyS') || keys.has('ArrowDown')) forward -= 1;
         if (keys.has('KeyD') || keys.has('ArrowRight')) strafe += 1;
@@ -1241,7 +1498,7 @@ export function mountRoom(canvas: HTMLCanvasElement, hooks: RoomCallbacks): Room
       const smooth = 1 - Math.exp(-3.15 * dt);
       velocity.x += (vx - velocity.x) * smooth;
       velocity.z += (vz - velocity.z) * smooth;
-      if (mode === 'walk' && sit < 0.08 && !wardrobeOpen) {
+      if (mode === 'walk' && sit < 0.08 && !movementLocked) {
         const dx = velocity.x * dt;
         const dz = velocity.z * dt;
         const onStair = rampHeight(pos.x, pos.z) !== null;
@@ -1261,6 +1518,7 @@ export function mountRoom(canvas: HTMLCanvasElement, hooks: RoomCallbacks): Room
       updateDoor(dt);
       updateSit(dt);
       updateGait(dt);
+      stickHeld();
       updateWatch(dt);
       captionAt += dt;
       const closeToDoor = nearDoor();
@@ -1563,9 +1821,15 @@ export function mountRoom(canvas: HTMLCanvasElement, hooks: RoomCallbacks): Room
       seat = { x: (sofaBounds.min.x + sofaBounds.max.x) / 2, z: sofaBounds.min.z + sofaDepth * 0.62, yaw: Math.PI };
       feetAt = { x: seat.x, z: sofaBounds.min.z - 0.08 };
       standAt = { x: seat.x, z: sofaBounds.min.z - 0.72 };
+      livingSpot = { yaw: seat.yaw, feetX: feetAt.x, feetZ: feetAt.z, standX: standAt.x, standZ: standAt.z, floor: UPPER };
+      activeSpot = livingSpot;
       frameScreen(tv);
 
-      const [bedroom, character] = await Promise.all([loadBedroom(manager, anisotropy), loadCharacter(manager, anisotropy)]);
+      const [bedroom, character, hallWorld] = await Promise.all([
+        loadBedroom(manager, anisotropy),
+        loadCharacter(manager, anisotropy),
+        loadHall(manager),
+      ]);
       const bedroomGroup = bedroom.group;
       bedroomGroup.rotation.y = Math.PI;
       bedroomGroup.position.set(9.98, 0, 1.15);
@@ -1637,12 +1901,22 @@ export function mountRoom(canvas: HTMLCanvasElement, hooks: RoomCallbacks): Room
 
       player = character.player;
       motion = character.update;
-      equipOutfit = character.equip;
+      handOf = character.hand;
+      equipOutfit = async (id) => {
+        const worn = await character.equip(id);
+        if (worn) currentOutfit = worn;
+        parkBook();
+        return worn;
+      };
       currentOutfit = character.outfit();
       markWardrobe();
       player.position.set(pos.x, foot, pos.z);
       player.rotation.y = bodyYaw;
       scene.add(player);
+      hall = hallWorld;
+      scene.add(hall.group);
+      for (const object of hall.colliders) addGroundBounds(object);
+      parkBook();
       window.__roomReady = true;
       hooks.onReady();
     } catch (error) {
@@ -1667,9 +1941,11 @@ export function mountRoom(canvas: HTMLCanvasElement, hooks: RoomCallbacks): Room
       renderer.setAnimationLoop(null);
       observer.disconnect();
       window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keydown', onKeyDownCapture, true);
       window.removeEventListener('keyup', onKeyUp);
       window.removeEventListener('blur', onBlur);
       delete window.__controlsTest;
+      libraryUi.dispose();
       overlay?.remove();
       css.domElement.remove();
       scene.traverse((object) => {

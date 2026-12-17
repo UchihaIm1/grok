@@ -21,6 +21,23 @@ declare global {
       getWardrobe: () => { minX: number; maxX: number; minZ: number; maxZ: number } | null;
       outfit: () => 'tony' | 'classic' | 'mark85';
       equip: (id: 'tony' | 'classic' | 'mark85') => Promise<'tony' | 'classic' | 'mark85' | void>;
+      hold: () => string | null;
+      takeBook: (id: string) => void;
+      returnBook: () => void;
+      openBook: () => void;
+      closeBook: () => void;
+      read: () => { open: boolean; title: string; page: number; pages: number; text: string };
+      turnPage: (dir: number) => void;
+      bookAt: () => {
+        parent: string;
+        x: number;
+        y: number;
+        z: number;
+        visible: boolean;
+        scale?: number[];
+        local?: number[];
+        axes?: Record<string, number[]>;
+      } | null;
     };
   }
 }

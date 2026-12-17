@@ -91,46 +91,172 @@ function materialFor(name: string, maps: Record<string, THREE.Texture>) {
   });
 }
 
-function dressSuit(root: THREE.Object3D, outfit: OutfitId) {
+const RED_ARMOR = new THREE.MeshPhysicalMaterial({
+  color: 0x8d1016,
+  metalness: 0.88,
+  roughness: 0.26,
+  clearcoat: 0.55,
+  clearcoatRoughness: 0.22,
+  envMapIntensity: 1.05,
+});
+const GOLD_ARMOR = new THREE.MeshPhysicalMaterial({
+  color: 0xb5832a,
+  metalness: 0.9,
+  roughness: 0.28,
+  clearcoat: 0.35,
+  clearcoatRoughness: 0.22,
+  envMapIntensity: 1.05,
+});
+const JOINT_ARMOR = new THREE.MeshStandardMaterial({
+  color: 0x2a2e33,
+  metalness: 0.82,
+  roughness: 0.4,
+  envMapIntensity: 0.75,
+});
+const REACTOR = new THREE.MeshStandardMaterial({
+  color: 0x7adfff,
+  emissive: 0x33d7ff,
+  emissiveIntensity: 1.7,
+  metalness: 0.2,
+  roughness: 0.28,
+  toneMapped: false,
+  envMapIntensity: 0.35,
+});
+
+function armorClass(x: number, y: number, z: number) {
+  const ax = Math.abs(x);
+  const eye = Math.min((x + 0.045) ** 2, (x - 0.045) ** 2) + (y - 1.66) ** 2;
+  if (z > 0.07 && eye < 0.0009) return 3;
+  if (z > 0.12 && x * x + (y - 1.3) ** 2 < 0.0018) return 3;
+  if (y > 1.72) return 0;
+  if (y > 1.56 && y < 1.72 && ax < 0.085 && z > 0.055) return 1;
+  if (y > 1.52) return 0;
+  if (y > 1.3 && y < 1.42 && ax > 0.5 && ax < 0.6) return 2;
+  if (y > 0.48 && y < 0.54 && ax > 0.1 && ax < 0.2) return 2;
+  if (y > 1.22 && y < 1.52 && ax > 0.2 && ax < 0.5) return 1;
+  if (y > 0.58 && y < 0.95 && ax > 0.08 && ax < 0.26) return 1;
+  return 0;
+}
+
+function copySkin(attribute: THREE.BufferAttribute | THREE.InterleavedBufferAttribute, order: number[]) {
+  const values = new Float32Array(order.length * attribute.itemSize);
+  for (let i = 0; i < order.length; i += 1) {
+    for (let channel = 0; channel < attribute.itemSize; channel += 1) {
+      values[i * attribute.itemSize + channel] = attribute.getComponent(order[i], channel);
+    }
+  }
+  return new THREE.BufferAttribute(values, attribute.itemSize);
+}
+
+function splitArmor(mesh: THREE.SkinnedMesh) {
+  const source = mesh.geometry;
+  const position = source.getAttribute('position');
+  const normal = source.getAttribute('normal');
+  const skinIndex = source.getAttribute('skinIndex');
+  const skinWeight = source.getAttribute('skinWeight');
+  const index = source.getIndex();
+  if (!position || !skinIndex || !skinWeight || !index) return;
+  const classes = new Uint8Array(position.count);
+  for (let i = 0; i < position.count; i += 1) classes[i] = armorClass(position.getX(i), position.getY(i), position.getZ(i));
+  const buckets: number[][] = [[], [], [], []];
+  for (let i = 0; i < index.count; i += 3) {
+    const a = index.getX(i);
+    const b = index.getX(i + 1);
+    const c = index.getX(i + 2);
+    const votes = [0, 0, 0, 0];
+    votes[classes[a]] += 1;
+    votes[classes[b]] += 1;
+    votes[classes[c]] += 1;
+    const best = votes[3] === 3 ? 3 : votes[1] >= 2 ? 1 : votes[2] >= 2 ? 2 : 0;
+    buckets[best].push(a, b, c);
+  }
+  const paints = [RED_ARMOR, GOLD_ARMOR, JOINT_ARMOR, REACTOR];
+  for (let kind = 0; kind < 4; kind += 1) {
+    const ids = buckets[kind];
+    if (!ids.length) continue;
+    const remap = new Map<number, number>();
+    const order: number[] = [];
+    const next: number[] = [];
+    for (const id of ids) {
+      let mapped = remap.get(id);
+      if (mapped === undefined) {
+        mapped = order.length;
+        remap.set(id, mapped);
+        order.push(id);
+      }
+      next.push(mapped);
+    }
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', copySkin(position, order));
+    if (normal) geometry.setAttribute('normal', copySkin(normal, order));
+    geometry.setAttribute('skinIndex', copySkin(skinIndex, order));
+    geometry.setAttribute('skinWeight', copySkin(skinWeight, order));
+    geometry.setIndex(next);
+    const part = new THREE.SkinnedMesh(geometry, paints[kind]);
+    part.name = mesh.name;
+    part.position.copy(mesh.position);
+    part.quaternion.copy(mesh.quaternion);
+    part.scale.copy(mesh.scale);
+    part.bind(mesh.skeleton, mesh.bindMatrix);
+    part.castShadow = true;
+    part.receiveShadow = true;
+    part.frustumCulled = false;
+    mesh.parent?.add(part);
+  }
+  mesh.removeFromParent();
+  source.dispose();
+}
+
+function paintMark85(root: THREE.Object3D) {
+  const bodies: THREE.SkinnedMesh[] = [];
+  const gems: THREE.Mesh[] = [];
   root.traverse((object) => {
-    const mesh = object as THREE.Mesh;
+    const mesh = object as THREE.SkinnedMesh;
     if (!mesh.isMesh) return;
-    mesh.castShadow = true;
-    mesh.receiveShadow = true;
-    mesh.frustumCulled = false;
+    if (mesh.name.includes('Retopo')) gems.push(mesh);
+    else if (mesh.isSkinnedMesh && mesh.geometry.getAttribute('position').count > 800) bodies.push(mesh);
+  });
+  for (const mesh of bodies) splitArmor(mesh);
+  for (const mesh of gems) {
     const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
     for (const source of materials) {
       const material = source as THREE.MeshStandardMaterial;
       if (!material?.isMeshStandardMaterial) continue;
-      if (outfit === 'classic') {
-        material.envMapIntensity = 0.85;
-        if (material.emissiveMap) material.emissiveIntensity = Math.max(material.emissiveIntensity, 3.2);
-        continue;
+      material.opacity = 1;
+      material.transparent = false;
+      material.depthWrite = true;
+      material.emissive.copy(material.color).multiplyScalar(0.35);
+      material.emissiveIntensity = 0.7;
+      material.metalness = Math.max(material.metalness, 0.4);
+      material.roughness = Math.min(Math.max(material.roughness, 0.2), 0.45);
+    }
+  }
+}
+
+function polishClassic(root: THREE.Object3D) {
+  root.traverse((object) => {
+    const mesh = object as THREE.Mesh;
+    if (!mesh.isMesh) return;
+    const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+    for (const source of materials) {
+      const material = source as THREE.MeshStandardMaterial;
+      if (!material?.isMeshStandardMaterial) continue;
+      material.roughness = Math.min(material.roughness, 0.42);
+      material.metalness = Math.max(material.metalness, 0.42);
+      material.envMapIntensity = 1.05;
+      if (material.emissiveMap) {
+        material.emissive.setRGB(1, 1, 1);
+        material.emissiveIntensity = Math.max(material.emissiveIntensity, 3.6);
       }
-      const glow = material.emissive.r + material.emissive.g + material.emissive.b;
-      const tone = material.color.r * 0.25 + material.color.g * 0.55 + material.color.b * 0.2;
-      const saturation = Math.max(material.color.r, material.color.g, material.color.b) - Math.min(material.color.r, material.color.g, material.color.b);
-      if (material.opacity < 0.92 && glow < 0.4) {
-        material.opacity = 1;
-        material.transparent = false;
-        material.depthWrite = true;
+      if (material.normalMap) material.normalScale.set(0.4, 0.4);
+      for (const map of [material.map, material.normalMap, material.roughnessMap, material.metalnessMap, material.emissiveMap]) {
+        if (!map) continue;
+        map.wrapS = THREE.ClampToEdgeWrapping;
+        map.wrapT = THREE.ClampToEdgeWrapping;
+        map.anisotropy = 8;
+        map.needsUpdate = true;
       }
-      if (glow > 0.8 && material.emissiveIntensity > 0.05) {
-        material.emissiveIntensity = Math.max(material.emissiveIntensity, 4);
-        material.toneMapped = false;
-      } else if (material.metalness > 0.5 && saturation < 0.08) {
-        material.color.setRGB(0.15, 0.155, 0.17);
-        material.metalness = 0.84;
-        material.roughness = 0.36;
-        material.envMapIntensity = 1.05;
-      } else {
-        material.roughness = Math.max(material.roughness, 0.24);
-        material.envMapIntensity = 1.25;
-        if (tone > 0.12 && glow < 0.4 && saturation > 0.15) {
-          material.emissive.copy(material.color).multiplyScalar(0.4);
-          material.emissiveIntensity = 0.85;
-        }
-      }
+      if (material.map) material.map.colorSpace = THREE.SRGBColorSpace;
     }
   });
 }
@@ -157,7 +283,11 @@ function makeRig(gltf: { scene: THREE.Group; animations: THREE.AnimationClip[] }
     mesh.receiveShadow = true;
     mesh.frustumCulled = false;
   });
-  if (!maps) dressSuit(gltf.scene, outfit);
+  if (!maps && outfit === 'classic') {
+    gltf.scene.rotation.y = Math.PI;
+    polishClassic(gltf.scene);
+  }
+  if (!maps && outfit === 'mark85') paintMark85(gltf.scene);
   gltf.scene.visible = outfit === 'tony';
   return { scene: gltf.scene, mixer, actions, current: actions.idle };
 }
@@ -234,6 +364,8 @@ export async function loadCharacter(manager: THREE.LoadingManager, anisotropy: n
     if (mine !== ticket) return outfit;
     for (const [id, rig] of rigs) rig.scene.visible = id === next;
     outfit = next;
+    const rig = rigs.get(outfit);
+    if (rig) rig.mixer.update(1 / 60);
     return outfit;
   }
 
@@ -241,6 +373,11 @@ export async function loadCharacter(manager: THREE.LoadingManager, anisotropy: n
     player,
     equip,
     outfit: () => outfit,
+    hand: () => {
+      const scene = rigs.get(outfit)?.scene;
+      if (!scene) return null;
+      return scene.getObjectByName('mixamorigRightHand') ?? scene.getObjectByName('mixamorig:RightHand') ?? null;
+    },
     update: (state: Motion) => {
       const rig = rigs.get(outfit);
       if (rig) step(rig, state);
