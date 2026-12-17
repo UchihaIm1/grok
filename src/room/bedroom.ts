@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { OBJLoader } from 'three/addons/loaders/OBJLoader.js';
+import { assetUrl } from '../assetUrl';
 
 const BED_WALL = { z: -1.2, w: 1.04, h: 2.2, wallX: 5.28 };
 const FLOOR_U = 4.1;
@@ -261,11 +262,11 @@ export async function loadBedroom(manager: THREE.LoadingManager, anisotropy: num
   const objLoader = new OBJLoader(manager);
   const textures = new THREE.TextureLoader(manager);
   const [room, floorMap, ceilMap, woodMap, brickMap] = await Promise.all([
-    objLoader.loadAsync('/models/bedroom.obj'),
-    textures.loadAsync('/textures/bed-floor.jpg'),
-    textures.loadAsync('/textures/bed-ceil.jpg'),
-    textures.loadAsync('/textures/bed-wood.jpg'),
-    textures.loadAsync('/textures/bed-brick.jpg'),
+    objLoader.loadAsync(assetUrl('models/bedroom.obj')),
+    textures.loadAsync(assetUrl('textures/bed-floor.jpg')),
+    textures.loadAsync(assetUrl('textures/bed-ceil.jpg')),
+    textures.loadAsync(assetUrl('textures/bed-wood.jpg')),
+    textures.loadAsync(assetUrl('textures/bed-brick.jpg')),
   ]);
   const group = new THREE.Group();
   group.name = 'bedroom';
@@ -273,7 +274,7 @@ export async function loadBedroom(manager: THREE.LoadingManager, anisotropy: num
   woodMap.wrapS = woodMap.wrapT = THREE.MirroredRepeatWrapping;
 
   const video = document.createElement('video');
-  video.src = '/textures/fireplace.mp4';
+  video.src = assetUrl('textures/fireplace.mp4');
   video.loop = true;
   video.muted = true;
   video.autoplay = true;

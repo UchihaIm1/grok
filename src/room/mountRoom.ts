@@ -23,6 +23,7 @@ import {
   stairBoxes,
   type Box,
 } from './floors';
+import { assetUrl } from '../assetUrl';
 import { loadKitchen, slideKitchen, type Kitchen } from './kitchen';
 import { buildStairs } from './stairs';
 
@@ -674,7 +675,7 @@ export function mountRoom(canvas: HTMLCanvasElement, hooks: RoomCallbacks): Room
     }
     status.textContent = 'Ищем на YouTube…';
     try {
-      const response = await fetch(`/api/youtube/search?q=${encodeURIComponent(text)}`);
+      const response = await fetch(`${assetUrl('api/youtube/search')}?q=${encodeURIComponent(text)}`);
       if (!response.ok) throw new Error('search failed');
       const data = (await response.json()) as { videos?: { videoId: string; title: string; channel?: string; duration?: string; thumbnail?: string }[] };
       const found = (data.videos || []).map((video) => ({
@@ -1308,21 +1309,21 @@ export function mountRoom(canvas: HTMLCanvasElement, hooks: RoomCallbacks): Room
       const anisotropy = renderer.capabilities.getMaxAnisotropy();
       const [wardrobeGltf, sofaGltf, tvGltf, chandelierGltf, bedChandelierGltf, wood, floor, brick, rug, rugBump, sofaColor, sofaNormal, sofaRough, tableWood, ceil] =
         await Promise.all([
-          gltf.loadAsync('/models/wardrobe.glb'),
-          gltf.loadAsync('/models/sofa.glb'),
-          gltf.loadAsync('/models/tv.glb'),
-          gltf.loadAsync('/models/chandelier.glb'),
-          gltf.loadAsync('/models/chandelier-bed.glb'),
-          textures.loadAsync('/textures/wood.jpg'),
-          textures.loadAsync('/textures/floor.jpg'),
-          textures.loadAsync('/textures/brick.png'),
-          textures.loadAsync('/textures/rug.jpg'),
-          textures.loadAsync('/textures/rug-bump.jpg'),
-          textures.loadAsync('/textures/sofa-color.jpg'),
-          textures.loadAsync('/textures/sofa-normal.jpg'),
-          textures.loadAsync('/textures/sofa-rough.jpg'),
-          textures.loadAsync('/textures/table-wood.jpg'),
-          textures.loadAsync('/textures/bed-ceil.jpg'),
+          gltf.loadAsync(assetUrl('models/wardrobe.glb')),
+          gltf.loadAsync(assetUrl('models/sofa.glb')),
+          gltf.loadAsync(assetUrl('models/tv.glb')),
+          gltf.loadAsync(assetUrl('models/chandelier.glb')),
+          gltf.loadAsync(assetUrl('models/chandelier-bed.glb')),
+          textures.loadAsync(assetUrl('textures/wood.jpg')),
+          textures.loadAsync(assetUrl('textures/floor.jpg')),
+          textures.loadAsync(assetUrl('textures/brick.png')),
+          textures.loadAsync(assetUrl('textures/rug.jpg')),
+          textures.loadAsync(assetUrl('textures/rug-bump.jpg')),
+          textures.loadAsync(assetUrl('textures/sofa-color.jpg')),
+          textures.loadAsync(assetUrl('textures/sofa-normal.jpg')),
+          textures.loadAsync(assetUrl('textures/sofa-rough.jpg')),
+          textures.loadAsync(assetUrl('textures/table-wood.jpg')),
+          textures.loadAsync(assetUrl('textures/bed-ceil.jpg')),
         ]);
       colorize(wood, anisotropy);
       colorize(floor, anisotropy, 6.2, 5.4);

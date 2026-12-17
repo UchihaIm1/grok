@@ -2,9 +2,10 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { MeshBVH } from 'three-mesh-bvh';
+import { assetUrl } from '../assetUrl';
 import { KITCHEN_SHIFT, VOID, clampKitchen } from './floors';
 
-const TEX = '/kitchen/tex';
+const TEX = assetUrl('kitchen/tex');
 
 type Finish = {
   color?: string;
@@ -196,8 +197,8 @@ export async function loadKitchen(manager: THREE.LoadingManager, anisotropy: num
   };
 
   const [sceneGltf, archGltf] = await Promise.all([
-    loader.loadAsync('/kitchen/scene.glb'),
-    loader.loadAsync('/kitchen/architecture.glb'),
+    loader.loadAsync(assetUrl('kitchen/scene.glb')),
+    loader.loadAsync(assetUrl('kitchen/architecture.glb')),
   ]);
 
   const visual = new Map<string, THREE.BufferGeometry[]>();

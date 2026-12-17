@@ -34,6 +34,7 @@ function youtubeApi(): Plugin {
 }
 
 export default defineConfig({
+  base: process.env.GITHUB_PAGES === 'true' ? '/grok/' : './',
   plugins: [react(), youtubeApi()],
   build: { target: 'es2022', chunkSizeWarningLimit: 2500 },
   server: { host: '127.0.0.1', port: 5173 },

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { assetUrl } from '../assetUrl';
 
 export type Motion = {
   dt: number;
@@ -15,8 +16,8 @@ const WALK_RATE = 1.45;
 const RUN_RATE = 3.05;
 
 const SUIT_URL: Record<Exclude<OutfitId, 'tony'>, string> = {
-  classic: '/models/iron-man-classic-rigged.glb',
-  mark85: '/models/iron-man-mark85-rigged.glb',
+  classic: assetUrl('models/iron-man-classic-rigged.glb'),
+  mark85: assetUrl('models/iron-man-mark85-rigged.glb'),
 };
 
 type Rig = {
@@ -203,13 +204,13 @@ function step(rig: Rig, state: Motion) {
 export async function loadCharacter(manager: THREE.LoadingManager, anisotropy: number) {
   const textures = new THREE.TextureLoader(manager);
   const [gltf, head, suit, suitNormal, shirt, shirtNormal, legs] = await Promise.all([
-    new GLTFLoader(manager).loadAsync('/models/tony/tony-rigged.glb'),
-    loadMap(textures, '/models/tony/head.jpg', anisotropy, true),
-    loadMap(textures, '/models/tony/suit.jpg', anisotropy, true),
-    loadMap(textures, '/models/tony/suit-normal.jpg', anisotropy, false),
-    loadMap(textures, '/models/tony/shirt.jpg', anisotropy, true),
-    loadMap(textures, '/models/tony/shirt-normal.jpg', anisotropy, false),
-    loadMap(textures, '/models/tony/legs.jpg', anisotropy, true),
+    new GLTFLoader(manager).loadAsync(assetUrl('models/tony/tony-rigged.glb')),
+    loadMap(textures, assetUrl('models/tony/head.jpg'), anisotropy, true),
+    loadMap(textures, assetUrl('models/tony/suit.jpg'), anisotropy, true),
+    loadMap(textures, assetUrl('models/tony/suit-normal.jpg'), anisotropy, false),
+    loadMap(textures, assetUrl('models/tony/shirt.jpg'), anisotropy, true),
+    loadMap(textures, assetUrl('models/tony/shirt-normal.jpg'), anisotropy, false),
+    loadMap(textures, assetUrl('models/tony/legs.jpg'), anisotropy, true),
   ]);
   const maps = { head, suit, suitNormal, shirt, shirtNormal, legs };
   const rigs = new Map<OutfitId, Rig>();
