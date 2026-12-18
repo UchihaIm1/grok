@@ -29,8 +29,11 @@ export type ReadingSeat = {
   yaw: number;
   feetX: number;
   feetZ: number;
+  hipX: number;
+  hipZ: number;
   standX: number;
   standZ: number;
+  lift: number;
 };
 
 export type Hall = {
@@ -59,7 +62,6 @@ type Catalog = {
     }[];
   }[];
 };
-
 
 /** Native glTF spots that sit on the wavy shelves, clear of the vases and plants. */
 const SHELVES: [number, number, number][] = [
@@ -275,14 +277,19 @@ export async function loadHall(manager: THREE.LoadingManager): Promise<Hall> {
   colliders.push(table);
 
   const tableCenter = new THREE.Vector2(0.95, -2.55);
-  const seatAt = [
-    { x: -0.35, z: -1.55 },
-    { x: 2.25, z: -1.55 },
-  ];
+  const chairScale = 0.82;
+  const seatAt = [new THREE.Vector2(-1.3, 1), new THREE.Vector2(1.3, 1)].map((dir) => {
+    dir.normalize();
+    return { x: tableCenter.x + dir.x * 1.3, z: tableCenter.y + dir.y * 1.3 };
+  });
   const seats: ReadingSeat[] = seatAt.map((spot) => {
     const sofa = sofaGltf.scene.clone(true);
     const fx = tableCenter.x - spot.x;
     const fz = tableCenter.y - spot.z;
+    const len = Math.hypot(fx, fz) || 1;
+    const ux = fx / len;
+    const uz = fz / len;
+    sofa.scale.setScalar(chairScale);
     sofa.rotation.y = facingYaw(fx, fz);
     sofa.position.set(spot.x, 0, spot.z);
     dropToFloor(sofa);
@@ -290,26 +297,50 @@ export async function loadHall(manager: THREE.LoadingManager): Promise<Hall> {
     sofa.userData.label = 'Кресло для чтения';
     group.add(sofa);
     colliders.push(sofa);
-    const len = Math.hypot(fx, fz) || 1;
-    const ux = fx / len;
-    const uz = fz / len;
+    const cushion = sofa.getObjectByName('sofa_seat');
+    if (!cushion) throw new Error('У кресла нет сиденья');
+    const box = new THREE.Box3().setFromObject(cushion);
+    const center = box.getCenter(new THREE.Vector3());
+    const centerProj = center.x * ux + center.z * uz;
+    let frontProj = centerProj;
+    cushion.updateWorldMatrix(true, true);
+    cushion.traverse((object) => {
+      const mesh = object as THREE.Mesh;
+      const position = mesh.geometry?.getAttribute?.('position');
+      if (!mesh.isMesh || !position) return;
+      const point = new THREE.Vector3();
+      for (let i = 0; i < position.count; i += 1) {
+        point.fromBufferAttribute(position as THREE.BufferAttribute, i).applyMatrix4(mesh.matrixWorld);
+        frontProj = Math.max(frontProj, point.x * ux + point.z * uz);
+      }
+    });
+    const frontOffset = frontProj - centerProj;
+    const hipX = center.x + ux * (frontOffset - 0.36);
+    const hipZ = center.z + uz * (frontOffset - 0.36);
+    const feetX = hipX + ux * 0.475;
+    const feetZ = hipZ + uz * 0.475;
     const px = -uz;
     const pz = ux;
     const aside = [
-      { x: spot.x + px * 0.95, z: spot.z + pz * 0.95 },
-      { x: spot.x - px * 0.95, z: spot.z - pz * 0.95 },
+      { x: spot.x + px * 0.78, z: spot.z + pz * 0.78 },
+      { x: spot.x - px * 0.78, z: spot.z - pz * 0.78 },
     ];
     const stand = aside.sort(
       (a, b) => (b.x - tableCenter.x) ** 2 + (b.z - tableCenter.y) ** 2 - ((a.x - tableCenter.x) ** 2 + (a.z - tableCenter.y) ** 2),
     )[0];
+    const hipAboveRoot = 0.569;
+    const contactBelowHip = 0.14;
     return {
       x: spot.x,
       z: spot.z,
       yaw: bodyYaw(fx, fz),
-      feetX: spot.x + ux * 0.36,
-      feetZ: spot.z + uz * 0.36,
+      feetX,
+      feetZ,
+      hipX,
+      hipZ,
       standX: stand.x,
       standZ: stand.z,
+      lift: Math.max(0, box.max.y + 0.02 - (hipAboveRoot - contactBelowHip)),
     };
   });
 

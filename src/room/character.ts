@@ -92,49 +92,55 @@ function materialFor(name: string, maps: Record<string, THREE.Texture>) {
 }
 
 const RED_ARMOR = new THREE.MeshPhysicalMaterial({
-  color: 0x8d1016,
-  metalness: 0.88,
-  roughness: 0.26,
-  clearcoat: 0.55,
-  clearcoatRoughness: 0.22,
-  envMapIntensity: 1.05,
+  color: 0xa11a22,
+  metalness: 0.86,
+  roughness: 0.28,
+  clearcoat: 0.28,
+  clearcoatRoughness: 0.24,
+  envMapIntensity: 1.15,
 });
 const GOLD_ARMOR = new THREE.MeshPhysicalMaterial({
-  color: 0xb5832a,
-  metalness: 0.9,
-  roughness: 0.28,
-  clearcoat: 0.35,
-  clearcoatRoughness: 0.22,
-  envMapIntensity: 1.05,
+  color: 0xe2b34a,
+  metalness: 0.88,
+  roughness: 0.24,
+  clearcoat: 0.42,
+  clearcoatRoughness: 0.18,
+  envMapIntensity: 1.2,
 });
-const JOINT_ARMOR = new THREE.MeshStandardMaterial({
-  color: 0x2a2e33,
-  metalness: 0.82,
-  roughness: 0.4,
-  envMapIntensity: 0.75,
+const JOINT_ARMOR = new THREE.MeshPhysicalMaterial({
+  color: 0xd4d8de,
+  metalness: 0.9,
+  roughness: 0.22,
+  clearcoat: 0.5,
+  clearcoatRoughness: 0.16,
+  envMapIntensity: 1.15,
 });
 const REACTOR = new THREE.MeshStandardMaterial({
-  color: 0x7adfff,
-  emissive: 0x33d7ff,
-  emissiveIntensity: 1.7,
-  metalness: 0.2,
-  roughness: 0.28,
+  color: 0xf4feff,
+  emissive: 0xcff8ff,
+  emissiveIntensity: 2.4,
+  metalness: 0.15,
+  roughness: 0.22,
   toneMapped: false,
-  envMapIntensity: 0.35,
+  envMapIntensity: 0.4,
 });
 
 function armorClass(x: number, y: number, z: number) {
   const ax = Math.abs(x);
   const eye = Math.min((x + 0.045) ** 2, (x - 0.045) ** 2) + (y - 1.66) ** 2;
-  if (z > 0.07 && eye < 0.0009) return 3;
-  if (z > 0.12 && x * x + (y - 1.3) ** 2 < 0.0018) return 3;
-  if (y > 1.72) return 0;
-  if (y > 1.56 && y < 1.72 && ax < 0.085 && z > 0.055) return 1;
-  if (y > 1.52) return 0;
-  if (y > 1.3 && y < 1.42 && ax > 0.5 && ax < 0.6) return 2;
-  if (y > 0.48 && y < 0.54 && ax > 0.1 && ax < 0.2) return 2;
-  if (y > 1.22 && y < 1.52 && ax > 0.2 && ax < 0.5) return 1;
-  if (y > 0.58 && y < 0.95 && ax > 0.08 && ax < 0.26) return 1;
+  if (z > 0.09 && eye < 0.0012 && y > 1.6 && y < 1.72) return 3;
+  if (z > 0.155 && y > 1.3 && y < 1.4 && ax < 0.045) return 3;
+  if (y > 1.73) return 0;
+  if (y > 1.57 && y < 1.73 && ax < 0.095 && z > 0.035) return 1;
+  if (y > 1.52 && ax < 0.13) return 0;
+  if (y > 1.15 && ax > 0.76) return 0;
+  if (y > 1.18 && ax > 0.6) return 0;
+  if (y > 1.44 && y < 1.56 && ax > 0.46 && ax < 0.6 && z < 0) return 2;
+  if (y > 1.28 && y < 1.58 && ax > 0.16 && ax < 0.62) return 1;
+  if (y > 0.98 && y < 1.2 && ax > 0.145 && ax < 0.25 && z < 0.05) return 2;
+  if (y > 0.9 && y < 1.04 && ax > 0.155 && ax < 0.23 && z < 0.08) return 2;
+  if (y > 0.42 && y < 0.55 && ax > 0.09 && ax < 0.18 && z > 0.02) return 2;
+  if (y > 0.5 && y < 0.98 && ax > 0.045 && ax < 0.23) return 1;
   return 0;
 }
 
@@ -167,7 +173,7 @@ function splitArmor(mesh: THREE.SkinnedMesh) {
     votes[classes[a]] += 1;
     votes[classes[b]] += 1;
     votes[classes[c]] += 1;
-    const best = votes[3] === 3 ? 3 : votes[1] >= 2 ? 1 : votes[2] >= 2 ? 2 : 0;
+    const best = votes[3] >= 2 ? 3 : votes[1] >= 2 ? 1 : votes[2] >= 2 ? 2 : 0;
     buckets[best].push(a, b, c);
   }
   const paints = [RED_ARMOR, GOLD_ARMOR, JOINT_ARMOR, REACTOR];

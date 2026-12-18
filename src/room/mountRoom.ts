@@ -194,7 +194,7 @@ export function mountRoom(canvas: HTMLCanvasElement, hooks: RoomCallbacks): Room
   let hall: Hall | null = null;
   let handOf: (() => THREE.Object3D | null) | null = null;
   const libraryUi = mountLibraryUi(canvas.parentElement ?? document.body);
-  type SeatSpot = { yaw: number; feetX: number; feetZ: number; standX: number; standZ: number; floor: number };
+  type SeatSpot = { yaw: number; feetX: number; feetZ: number; standX: number; standZ: number; floor: number; lift: number };
   let livingSpot: SeatSpot | null = null;
   let activeSpot: SeatSpot | null = null;
   let wardrobeBox: THREE.Box3 | null = null;
@@ -1008,13 +1008,15 @@ export function mountRoom(canvas: HTMLCanvasElement, hooks: RoomCallbacks): Room
     const shelf = nearCase();
     const reading = nearReading();
     if (reading && (!shelf || Math.hypot(pos.x - reading.x, pos.z - reading.z) < Math.hypot(pos.x - shelf.x, pos.z - shelf.frontZ))) {
+      const hipShift = currentOutfit === 'classic' ? -1 : 1;
       activeSpot = {
         yaw: reading.yaw,
-        feetX: reading.feetX,
-        feetZ: reading.feetZ,
+        feetX: reading.hipX + (reading.feetX - reading.hipX) * hipShift,
+        feetZ: reading.hipZ + (reading.feetZ - reading.hipZ) * hipShift,
         standX: reading.standX,
         standZ: reading.standZ,
         floor: 0,
+        lift: reading.lift,
       };
       mode = 'sit';
       return;
@@ -1051,7 +1053,7 @@ export function mountRoom(canvas: HTMLCanvasElement, hooks: RoomCallbacks): Room
         pitch += (0 - pitch) * (1 - Math.exp(-3 * dt));
         pitchTarget = pitch;
       }
-      foot = activeSpot.floor;
+      foot = activeSpot.floor + activeSpot.lift;
     } else if (sit > 0.03) {
       pos.x += (activeSpot.standX - pos.x) * (1 - Math.exp(-3.6 * dt));
       pos.z += (activeSpot.standZ - pos.z) * (1 - Math.exp(-3.6 * dt));
@@ -1821,7 +1823,7 @@ export function mountRoom(canvas: HTMLCanvasElement, hooks: RoomCallbacks): Room
       seat = { x: (sofaBounds.min.x + sofaBounds.max.x) / 2, z: sofaBounds.min.z + sofaDepth * 0.62, yaw: Math.PI };
       feetAt = { x: seat.x, z: sofaBounds.min.z - 0.08 };
       standAt = { x: seat.x, z: sofaBounds.min.z - 0.72 };
-      livingSpot = { yaw: seat.yaw, feetX: feetAt.x, feetZ: feetAt.z, standX: standAt.x, standZ: standAt.z, floor: UPPER };
+      livingSpot = { yaw: seat.yaw, feetX: feetAt.x, feetZ: feetAt.z, standX: standAt.x, standZ: standAt.z, floor: UPPER, lift: 0 };
       activeSpot = livingSpot;
       frameScreen(tv);
 
