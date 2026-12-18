@@ -467,7 +467,7 @@ export function mountRoom(canvas: HTMLCanvasElement, hooks: RoomCallbacks): Room
     if (speed > 0.08 && sit < 0.25 && gaitPreview === null) {
       const facing = Math.atan2(velocity.x, velocity.z);
       const turn = Math.atan2(Math.sin(facing - bodyYaw), Math.cos(facing - bodyYaw));
-      bodyYaw += turn * (1 - Math.exp(-3.2 * dt));
+      bodyYaw += turn * (1 - Math.exp(-2.4 * dt));
     }
     player.position.set(pos.x, foot, pos.z);
     player.rotation.y = bodyYaw;

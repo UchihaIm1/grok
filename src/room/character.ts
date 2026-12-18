@@ -25,6 +25,19 @@ type Rig = {
   mixer: THREE.AnimationMixer;
   actions: Record<'idle' | 'walk' | 'run' | 'sit', THREE.AnimationAction>;
   current: THREE.AnimationAction;
+  pose: Pose;
+};
+
+type Pose = {
+  bones: Record<string, THREE.Bone>;
+  idle: Record<string, THREE.Quaternion>;
+  shown: Record<string, THREE.Quaternion>;
+  idleShare: number;
+  walkShare: number;
+  runShare: number;
+  sitShare: number;
+  walkRate: number;
+  runRate: number;
 };
 
 async function loadMap(loader: THREE.TextureLoader, url: string, anisotropy: number, color: boolean) {
@@ -91,39 +104,52 @@ function materialFor(name: string, maps: Record<string, THREE.Texture>) {
   });
 }
 
+const RED_COLOR = new THREE.Color(0x4a1416);
+const GOLD_COLOR = new THREE.Color(0x8a6e44);
+const STEEL_COLOR = new THREE.Color(0x5e656c);
+const PLATE = [RED_COLOR, GOLD_COLOR, STEEL_COLOR, RED_COLOR];
 const RED_ARMOR = new THREE.MeshPhysicalMaterial({
-  color: 0xa11a22,
-  metalness: 0.86,
-  roughness: 0.28,
-  clearcoat: 0.28,
-  clearcoatRoughness: 0.24,
-  envMapIntensity: 1.15,
+  color: RED_COLOR,
+  metalness: 0.92,
+  roughness: 0.34,
+  clearcoat: 0.12,
+  clearcoatRoughness: 0.3,
+  envMapIntensity: 1.02,
 });
 const GOLD_ARMOR = new THREE.MeshPhysicalMaterial({
-  color: 0xe2b34a,
-  metalness: 0.88,
-  roughness: 0.24,
-  clearcoat: 0.42,
-  clearcoatRoughness: 0.18,
-  envMapIntensity: 1.2,
+  color: GOLD_COLOR,
+  metalness: 0.9,
+  roughness: 0.32,
+  clearcoat: 0.14,
+  clearcoatRoughness: 0.28,
+  envMapIntensity: 1.04,
 });
 const JOINT_ARMOR = new THREE.MeshPhysicalMaterial({
-  color: 0xd4d8de,
-  metalness: 0.9,
-  roughness: 0.22,
-  clearcoat: 0.5,
-  clearcoatRoughness: 0.16,
-  envMapIntensity: 1.15,
+  color: STEEL_COLOR,
+  metalness: 0.92,
+  roughness: 0.3,
+  clearcoat: 0.16,
+  clearcoatRoughness: 0.26,
+  envMapIntensity: 1.05,
+});
+const BODY_ARMOR = new THREE.MeshPhysicalMaterial({
+  color: 0xffffff,
+  vertexColors: true,
+  metalness: 0.92,
+  roughness: 0.34,
+  clearcoat: 0.12,
+  clearcoatRoughness: 0.3,
+  envMapIntensity: 1.02,
 });
 const REACTOR = new THREE.MeshStandardMaterial({
-  color: 0xf4feff,
-  emissive: 0xcff8ff,
-  emissiveIntensity: 2.4,
-  metalness: 0.15,
-  roughness: 0.22,
-  toneMapped: false,
-  envMapIntensity: 0.4,
+  color: 0xdff6ff,
+  emissive: 0x9ee8ff,
+  emissiveIntensity: 2.8,
+  metalness: 0.08,
+  roughness: 0.24,
+  envMapIntensity: 0.3,
 });
+const SOLID = [RED_ARMOR, GOLD_ARMOR, JOINT_ARMOR, REACTOR];
 
 function armorClass(x: number, y: number, z: number) {
   const ax = Math.abs(x);
@@ -144,73 +170,37 @@ function armorClass(x: number, y: number, z: number) {
   return 0;
 }
 
-function copySkin(attribute: THREE.BufferAttribute | THREE.InterleavedBufferAttribute, order: number[]) {
-  const values = new Float32Array(order.length * attribute.itemSize);
-  for (let i = 0; i < order.length; i += 1) {
-    for (let channel = 0; channel < attribute.itemSize; channel += 1) {
-      values[i * attribute.itemSize + channel] = attribute.getComponent(order[i], channel);
-    }
-  }
-  return new THREE.BufferAttribute(values, attribute.itemSize);
-}
-
-function splitArmor(mesh: THREE.SkinnedMesh) {
+function tintArmor(mesh: THREE.SkinnedMesh) {
   const source = mesh.geometry;
   const position = source.getAttribute('position');
-  const normal = source.getAttribute('normal');
-  const skinIndex = source.getAttribute('skinIndex');
-  const skinWeight = source.getAttribute('skinWeight');
-  const index = source.getIndex();
-  if (!position || !skinIndex || !skinWeight || !index) return;
-  const classes = new Uint8Array(position.count);
-  for (let i = 0; i < position.count; i += 1) classes[i] = armorClass(position.getX(i), position.getY(i), position.getZ(i));
-  const buckets: number[][] = [[], [], [], []];
-  for (let i = 0; i < index.count; i += 3) {
-    const a = index.getX(i);
-    const b = index.getX(i + 1);
-    const c = index.getX(i + 2);
-    const votes = [0, 0, 0, 0];
-    votes[classes[a]] += 1;
-    votes[classes[b]] += 1;
-    votes[classes[c]] += 1;
-    const best = votes[3] >= 2 ? 3 : votes[1] >= 2 ? 1 : votes[2] >= 2 ? 2 : 0;
-    buckets[best].push(a, b, c);
+  if (!position) return;
+  const geometry = source.clone();
+  const colors = new Float32Array(position.count * 3);
+  for (let i = 0; i < position.count; i += 1) {
+    const kind = armorClass(position.getX(i), position.getY(i), position.getZ(i));
+    PLATE[kind === 3 ? 0 : kind].toArray(colors, i * 3);
   }
-  const paints = [RED_ARMOR, GOLD_ARMOR, JOINT_ARMOR, REACTOR];
-  for (let kind = 0; kind < 4; kind += 1) {
-    const ids = buckets[kind];
-    if (!ids.length) continue;
-    const remap = new Map<number, number>();
-    const order: number[] = [];
-    const next: number[] = [];
-    for (const id of ids) {
-      let mapped = remap.get(id);
-      if (mapped === undefined) {
-        mapped = order.length;
-        remap.set(id, mapped);
-        order.push(id);
-      }
-      next.push(mapped);
-    }
-    const geometry = new THREE.BufferGeometry();
-    geometry.setAttribute('position', copySkin(position, order));
-    if (normal) geometry.setAttribute('normal', copySkin(normal, order));
-    geometry.setAttribute('skinIndex', copySkin(skinIndex, order));
-    geometry.setAttribute('skinWeight', copySkin(skinWeight, order));
-    geometry.setIndex(next);
-    const part = new THREE.SkinnedMesh(geometry, paints[kind]);
-    part.name = mesh.name;
-    part.position.copy(mesh.position);
-    part.quaternion.copy(mesh.quaternion);
-    part.scale.copy(mesh.scale);
-    part.bind(mesh.skeleton, mesh.bindMatrix);
-    part.castShadow = true;
-    part.receiveShadow = true;
-    part.frustumCulled = false;
-    mesh.parent?.add(part);
-  }
-  mesh.removeFromParent();
+  geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  mesh.geometry = geometry;
+  mesh.material = BODY_ARMOR;
   source.dispose();
+}
+
+const LAMP = new THREE.MeshBasicMaterial({ color: 0xe9f8ff, toneMapped: false });
+
+function addLamp(root: THREE.Object3D, boneName: string, point: THREE.Vector3, radius: number) {
+  const bone = root.getObjectByName(boneName) ?? root.getObjectByName(boneName.replace('mixamorig', 'mixamorig:'));
+  if (!bone) return;
+  bone.updateWorldMatrix(true, false);
+  const parentQ = new THREE.Quaternion();
+  bone.getWorldQuaternion(parentQ);
+  const lamp = new THREE.Mesh(new THREE.CircleGeometry(radius, 32), LAMP);
+  lamp.name = 'suit-lamp';
+  lamp.frustumCulled = false;
+  lamp.renderOrder = 3;
+  lamp.position.copy(bone.worldToLocal(point.clone()));
+  lamp.quaternion.copy(parentQ.invert());
+  bone.add(lamp);
 }
 
 function paintMark85(root: THREE.Object3D) {
@@ -222,20 +212,15 @@ function paintMark85(root: THREE.Object3D) {
     if (mesh.name.includes('Retopo')) gems.push(mesh);
     else if (mesh.isSkinnedMesh && mesh.geometry.getAttribute('position').count > 800) bodies.push(mesh);
   });
-  for (const mesh of bodies) splitArmor(mesh);
+  for (const mesh of bodies) tintArmor(mesh);
+  addLamp(root, 'mixamorigSpine2', new THREE.Vector3(0.004, 1.369, 0.186), 0.03);
+  addLamp(root, 'mixamorigHead', new THREE.Vector3(-0.027, 1.658, 0.132), 0.012);
+  addLamp(root, 'mixamorigHead', new THREE.Vector3(0.03, 1.655, 0.134), 0.012);
+  const center = new THREE.Vector3();
   for (const mesh of gems) {
-    const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
-    for (const source of materials) {
-      const material = source as THREE.MeshStandardMaterial;
-      if (!material?.isMeshStandardMaterial) continue;
-      material.opacity = 1;
-      material.transparent = false;
-      material.depthWrite = true;
-      material.emissive.copy(material.color).multiplyScalar(0.35);
-      material.emissiveIntensity = 0.7;
-      material.metalness = Math.max(material.metalness, 0.4);
-      material.roughness = Math.min(Math.max(material.roughness, 0.2), 0.45);
-    }
+    mesh.updateWorldMatrix(true, false);
+    new THREE.Box3().setFromObject(mesh).getCenter(center);
+    mesh.material = SOLID[armorClass(center.x, center.y, center.z)];
   }
 }
 
@@ -295,23 +280,122 @@ function makeRig(gltf: { scene: THREE.Group; animations: THREE.AnimationClip[] }
   }
   if (!maps && outfit === 'mark85') paintMark85(gltf.scene);
   gltf.scene.visible = outfit === 'tony';
-  return { scene: gltf.scene, mixer, actions, current: actions.idle };
+  mixer.update(1 / 60);
+  return { scene: gltf.scene, mixer, actions, current: actions.idle, pose: capturePose(gltf.scene) };
 }
 
-function play(rig: Rig, next: THREE.AnimationAction) {
-  if (rig.current === next) return;
-  next.enabled = true;
-  next.paused = false;
-  next.reset();
-  next.setEffectiveWeight(1);
-  next.fadeIn(0.22);
-  next.play();
-  rig.current.fadeOut(0.22);
-  rig.current = next;
+const POSE_BONES = [
+  'Hips',
+  'LeftUpLeg',
+  'RightUpLeg',
+  'LeftLeg',
+  'RightLeg',
+  'LeftFoot',
+  'RightFoot',
+  'LeftShoulder',
+  'RightShoulder',
+  'LeftArm',
+  'RightArm',
+  'LeftForeArm',
+  'RightForeArm',
+];
+
+const ADDUCT = {
+  LeftUpLeg: new THREE.Quaternion().setFromEuler(new THREE.Euler(0, 0, THREE.MathUtils.degToRad(-6.2))),
+  RightUpLeg: new THREE.Quaternion().setFromEuler(new THREE.Euler(0, 0, THREE.MathUtils.degToRad(6.2))),
+};
+
+function findBone(root: THREE.Object3D, suffix: string) {
+  return (root.getObjectByName(`mixamorig${suffix}`) ?? root.getObjectByName(`mixamorig:${suffix}`)) as THREE.Bone | undefined;
+}
+
+function capturePose(root: THREE.Object3D): Pose {
+  const bones: Record<string, THREE.Bone> = {};
+  const idle: Record<string, THREE.Quaternion> = {};
+  for (const name of POSE_BONES) {
+    const bone = findBone(root, name);
+    if (!bone) continue;
+    bones[name] = bone;
+    idle[name] = bone.quaternion.clone();
+  }
+  return { bones, idle, shown: {}, idleShare: 1, walkShare: 0, runShare: 0, sitShare: 0, walkRate: 1, runRate: 1 };
+}
+
+function damp(current: number, target: number, dt: number, rate: number) {
+  return current + (target - current) * (1 - Math.exp(-rate * dt));
+}
+
+function easeBone(pose: Pose, name: string, target: THREE.Quaternion, dt: number, rate: number) {
+  const bone = pose.bones[name];
+  if (!bone) return;
+  const alpha = 1 - Math.exp(-rate * Math.max(dt, 1 / 90));
+  const shown = pose.shown[name];
+  if (!shown) pose.shown[name] = target.clone();
+  else shown.slerp(target, alpha);
+  bone.quaternion.copy(pose.shown[name]);
+}
+
+function blendEuler(idle: THREE.Quaternion, clip: THREE.Quaternion, keepX: number, keepY: number, keepZ: number) {
+  const idleE = new THREE.Euler().setFromQuaternion(idle, 'XYZ');
+  const clipE = new THREE.Euler().setFromQuaternion(clip, 'XYZ');
+  clipE.x = idleE.x + (clipE.x - idleE.x) * keepX;
+  clipE.y = idleE.y + (clipE.y - idleE.y) * keepY;
+  clipE.z = idleE.z + (clipE.z - idleE.z) * keepZ;
+  return new THREE.Quaternion().setFromEuler(clipE);
+}
+
+function settlePose(rig: Rig, dt: number, adduct: number, swing: number) {
+  const { pose } = rig;
+  const feet = ['LeftFoot', 'RightFoot'];
+  const saved = new Map<string, THREE.Quaternion>();
+  for (const name of feet) {
+    const bone = pose.bones[name];
+    if (!bone) continue;
+    bone.updateWorldMatrix(true, false);
+    const world = new THREE.Quaternion();
+    bone.getWorldQuaternion(world);
+    saved.set(name, world);
+  }
+  for (const name of ['LeftUpLeg', 'RightUpLeg'] as const) {
+    const bone = pose.bones[name];
+    if (!bone) continue;
+    const partial = new THREE.Quaternion().slerpQuaternions(new THREE.Quaternion(), ADDUCT[name], THREE.MathUtils.clamp(adduct, 0, 1));
+    easeBone(pose, name, bone.quaternion.clone().multiply(partial), dt, 20);
+  }
+  pose.bones.Hips?.updateMatrixWorld(true);
+  for (const [name, world] of saved) {
+    const bone = pose.bones[name];
+    const parent = bone?.parent;
+    if (!bone || !parent) continue;
+    parent.updateWorldMatrix(true, false);
+    const parentWorld = new THREE.Quaternion();
+    parent.getWorldQuaternion(parentWorld);
+    bone.quaternion.copy(parentWorld.invert()).multiply(world);
+  }
+  for (const name of ['LeftShoulder', 'RightShoulder']) {
+    const bone = pose.bones[name];
+    const idle = pose.idle[name];
+    if (!bone || !idle) continue;
+    const keep = 1 - swing * 0.58;
+    easeBone(pose, name, idle.clone().slerp(bone.quaternion, keep), dt, 14);
+  }
+  for (const name of ['LeftArm', 'RightArm']) {
+    const bone = pose.bones[name];
+    const idle = pose.idle[name];
+    if (!bone || !idle) continue;
+    easeBone(pose, name, blendEuler(idle, bone.quaternion, 1 - swing * 0.16, 1 - swing * 0.64, 1 - swing * 0.16), dt, 14);
+  }
+  for (const name of ['LeftForeArm', 'RightForeArm']) {
+    const bone = pose.bones[name];
+    const idle = pose.idle[name];
+    if (!bone || !idle) continue;
+    easeBone(pose, name, blendEuler(idle, bone.quaternion, 1 - swing * 0.1, 1 - swing * 0.3, 1 - swing * 0.1), dt, 14);
+  }
 }
 
 function step(rig: Rig, state: Motion) {
-  const { actions } = rig;
+  const { actions, pose } = rig;
+  const dt = Math.min(Math.max(state.dt, 0), 0.05);
   if (state.preview !== null) {
     for (const action of Object.values(actions)) {
       action.enabled = true;
@@ -323,18 +407,39 @@ function step(rig: Rig, state: Motion) {
     actions.walk.time = ((turns % 1) + 1) % 1 * duration;
     rig.current = actions.walk;
     rig.mixer.update(0);
+    settlePose(rig, dt || 1 / 60, 0.22, 1);
     return;
   }
-  for (const action of Object.values(actions)) action.paused = false;
-  if (state.sit > 0.45) play(rig, actions.sit);
-  else if (state.speed > 0.22 && state.run) play(rig, actions.run);
-  else if (state.speed > 0.12) play(rig, actions.walk);
-  else play(rig, actions.idle);
-  actions.walk.timeScale = THREE.MathUtils.clamp(state.speed / WALK_RATE, 0.72, 1.55);
-  actions.run.timeScale = THREE.MathUtils.clamp(Math.max(state.speed, RUN_RATE * 0.72) / RUN_RATE, 0.72, 1.4);
+  const sitting = state.sit > 0.4 ? 1 : 0;
+  const gait = sitting > 0 ? 0 : THREE.MathUtils.clamp(state.speed / 0.62, 0, 1);
+  const runBlend = state.run ? THREE.MathUtils.clamp((state.speed - 0.85) / 1.15, 0, 1) : 0;
+  pose.sitShare = damp(pose.sitShare, sitting, dt, 5);
+  pose.runShare = damp(pose.runShare, (1 - sitting) * gait * runBlend, dt, 4.4);
+  pose.walkShare = damp(pose.walkShare, (1 - sitting) * gait * (1 - runBlend), dt, 4.4);
+  pose.idleShare = damp(pose.idleShare, (1 - sitting) * (1 - gait), dt, 4.4);
+  const sum = pose.idleShare + pose.walkShare + pose.runShare + pose.sitShare || 1;
+  actions.idle.setEffectiveWeight(pose.idleShare / sum);
+  actions.walk.setEffectiveWeight(pose.walkShare / sum);
+  actions.run.setEffectiveWeight(pose.runShare / sum);
+  actions.sit.setEffectiveWeight(pose.sitShare / sum);
+  for (const action of Object.values(actions)) {
+    action.enabled = true;
+    action.paused = false;
+    action.play();
+  }
+  const walkTarget = state.speed < 0.04 ? pose.walkRate : THREE.MathUtils.clamp(state.speed / WALK_RATE, 0.42, 1.45);
+  const runTarget = state.speed < 0.04 ? pose.runRate : THREE.MathUtils.clamp(state.speed / RUN_RATE, 0.5, 1.35);
+  pose.walkRate = damp(pose.walkRate, walkTarget, dt, 6);
+  pose.runRate = damp(pose.runRate, runTarget, dt, 6);
+  actions.walk.timeScale = pose.walkRate;
+  actions.run.timeScale = pose.runRate;
   actions.idle.timeScale = 1;
   actions.sit.timeScale = 1;
-  rig.mixer.update(state.dt);
+  rig.current = pose.sitShare > pose.walkShare && pose.sitShare > pose.idleShare ? actions.sit : pose.runShare > pose.walkShare ? actions.run : pose.walkShare > pose.idleShare ? actions.walk : actions.idle;
+  rig.mixer.update(dt);
+  const adduct = pose.sitShare > 0.65 ? 0 : pose.idleShare + (pose.walkShare + pose.runShare) * 0.22;
+  const swing = Math.min(1, pose.walkShare + pose.runShare);
+  settlePose(rig, dt, adduct, swing);
 }
 
 export async function loadCharacter(manager: THREE.LoadingManager, anisotropy: number) {
